@@ -392,7 +392,6 @@
     }
   };
 
-  // --- GAME WORLD CLASS ---
   // --- SHADER PRECISION ---
   // A course is 720 m long, so the deck's vertices carry world coordinates in the
   // hundreds. mediump is 16-bit on most mobile GPUs: at 200 m a 16-bit coordinate
@@ -418,6 +417,7 @@
     }
   }
 
+  // --- GAME WORLD CLASS ---
   class GameWorld {
     constructor() {
       this.sound = new SoundManager();
