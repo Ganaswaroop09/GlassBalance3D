@@ -1,93 +1,63 @@
 # Glass Balance 3D
 
-A 3D balancing-ball game where you guide a ball across a glass bridge, navigate turns, and try not to fall.
+A ball-balancing game on a red glass bridge in the sky. You steer a ball along a narrow deck with gaps cut into it, through turns and spirals, to a far platform. Eight courses, longest is 720 m.
 
-## Features
-
-- 3D ball-balancing gameplay
-- Glass bridge courses with turns and challenging paths
-- Manual movement controls
-- Camera view controls
-- Falling, checkpoints, and level progression (where implemented in the current build)
-- Browser-based interface built with React and TypeScript
-
-## Tech Stack
-
-- React
-- TypeScript
-- Vite
-- pnpm workspace
-
-## Getting Started
-
-This repository is organized as a pnpm monorepo/workspace. Use a recent Node.js version and install pnpm first.
-
-1. Clone the repository:
-
-   ```bash
-   git clone https://github.com/YOUR-USERNAME/glass-balance-3d.git
-   cd glass-balance-3d
-   ```
-
-2. Install dependencies from the repository root:
-
-   ```bash
-   pnpm install
-   ```
-
-3. Start the game frontend:
-
-   ```bash
-   pnpm --filter @workspace/glass-balance-3d dev
-   ```
-
-4. Open the local URL printed in the terminal.
-
-If the project depends on environment variables or external services in your copy, configure those before running it. Do not commit API keys, passwords, access tokens, or private environment files.
-
-## Build and Type-check
-
-From the repository root:
-
-```bash
-pnpm --filter @workspace/glass-balance-3d typecheck
-pnpm --filter @workspace/glass-balance-3d build
-```
-
-The full workspace may have additional scripts; check the root `package.json` and package-specific `package.json` files for the commands supported by your copy.
+Play: <https://glassbalance3d.vercel.app/>
 
 ## Controls
 
-Controls may vary as the game is updated. In the intended manual-control design:
+| | |
+| --- | --- |
+| Move | Arrow keys or `W` `A` `S` `D`, or the on-screen pad |
+| Look | Drag anywhere on the screen to orbit the camera |
+| Turns | Bridges never turn by themselves, hold forward with left or right |
+| Panels | `Esc` closes a panel |
 
-- **Front / Back:** Move forward or backward.
-- **Left / Right:** Move sideways relative to the camera.
-- **Camera:** Drag/swipe to change the view.
-- **Objective:** Stay on the glass bridge and reach the finish.
+Progress (best distance and best score per course) is kept in `localStorage` on the device. Nothing is sent anywhere.
 
-Use the on-screen controls shown in the current build.
+## What is in this repo
 
-## Project Structure
+The game is a plain static site with no build step. The Android app in this repo is a WebView that loads the same folder from the APK's assets, so the browser and the app always ship the same code.
 
-The game frontend is located in:
-
-```text
-artifacts/glass-balance-3d/
+```
+app/src/main/assets/glass_balance_3d/   the game
+  index.html                            markup for the HUD and panels
+  style.css                             all styling
+  game.js                               three.js scene, courses, movement, HUD wiring
+  three.min.js                          three.js r132, bundled, no CDN
+  fonts/                                Instrument Serif and IBM Plex, self-hosted woff2
+app/                                    Android wrapper (Kotlin, Jetpack Compose, WebView)
+vercel.json                             serves the game folder as the site
 ```
 
-The workspace also includes an API server package under:
+## Run it locally
 
-```text
-artifacts/api-server/
+```bash
+cd app/src/main/assets/glass_balance_3d
+python3 -m http.server 8000
 ```
 
-Other folders may contain shared workspace packages and build configuration.
+Then open <http://localhost:8000>. Opening `index.html` from the filesystem works too, except that some browsers refuse to load fonts from `file://`.
 
-## Contributing
+## Deploy
 
-Suggestions and bug reports are welcome. Before submitting changes, test the game in a browser and verify movement, camera controls, bridge collisions, falling, checkpoints, and level progression.
+`vercel.json` sets `outputDirectory` to the game folder with no install or build command, so a push to `main` is the whole deploy. Nothing needs to be built.
 
-## License
+Two rules that will break the deploy if they are changed:
 
-The project package metadata currently lists the MIT license. Before publishing, confirm that this license applies to the complete repository and that all bundled assets and dependencies may be redistributed under their applicable licenses.
-Explain
+1. **Commits must be authored as `karrigana13@gmail.com`.** Vercel blocks any deployment whose commit email it cannot match to a GitHub account, and reports it as "The deployment was blocked because the commit email could not be matched to a GitHub account."
+2. **Do not change `outputDirectory` in `vercel.json`.** The site is the folder inside the Android assets, deliberately, so there is one copy of the game.
+
+## How the UI is built
+
+The HUD is an instrument panel rather than a set of floating glass cards: ink plates with sharp corners, cream type, hairline rules, and a single vermilion accent taken from the bridge itself. Type is Instrument Serif for names and titles, IBM Plex Sans for prose, IBM Plex Mono for every number and label. All three are self-hosted in `fonts/`, so the page has no third-party requests.
+
+`game.js` owns the DOM contract. Every element the HUD needs is addressed by id from `game.js`, so if you restructure `index.html`, keep these ids:
+
+`txt-level`, `txt-level-index`, `txt-level-length`, `txt-level-cps`, `txt-progress-pct`, `bar-progress`, `progress-ticks`, `txt-score`, `txt-best`, `checkpoint-txt`, `banner-container`, `level-list`, and the button and modal ids in `initDOM()`.
+
+Course data, physics, camera and collision all live in `game.js`. The eight courses are the `COURSES` array; each one is a length, a width, a speed, a list of checkpoints, a list of gaps and a `curveAt(s)` function that returns curvature along the bridge.
+
+## Credits
+
+three.js r132 (MIT) is bundled in `three.min.js`. Instrument Serif, IBM Plex Sans and IBM Plex Mono are SIL Open Font License 1.1.

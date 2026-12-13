@@ -358,6 +358,40 @@
     }
   ];
 
+  // --- SAVED PROGRESS (kept on this device) ---
+  const PROGRESS_KEY = 'glassbalance3d.progress.v1';
+
+  const progressStore = {
+    all() {
+      try {
+        const raw = window.localStorage.getItem(PROGRESS_KEY);
+        return raw ? JSON.parse(raw) : {};
+      } catch (err) {
+        return {};
+      }
+    },
+    entry(levelId) {
+      const all = this.all();
+      const saved = all[levelId];
+      return {
+        bestPct: saved && typeof saved.bestPct === 'number' ? saved.bestPct : 0,
+        bestScore: saved && typeof saved.bestScore === 'number' ? saved.bestScore : 0,
+        cleared: !!(saved && saved.cleared)
+      };
+    },
+    save(levelId, patch) {
+      try {
+        const all = this.all();
+        const current = all[levelId] || { bestPct: 0, bestScore: 0, cleared: false };
+        all[levelId] = Object.assign({}, current, patch);
+        window.localStorage.setItem(PROGRESS_KEY, JSON.stringify(all));
+        return all[levelId];
+      } catch (err) {
+        return null;
+      }
+    }
+  };
+
   // --- GAME WORLD CLASS ---
   class GameWorld {
     constructor() {
@@ -415,6 +449,11 @@
       this.initInputListeners();
 
       this.startLevel(0);
+
+      // The course runs behind the title card until the player sets out.
+      const bootBanner = document.getElementById('banner-container');
+      if (bootBanner) bootBanner.innerHTML = '';
+      this.openModal('modal-start');
     }
 
     createState() {
@@ -441,8 +480,8 @@
 
       this.scene = new THREE.Scene();
       // Bright sky background and atmospheric horizon haze
-      this.scene.background = new THREE.Color(0xBAE6FD);
-      this.scene.fog = new THREE.FogExp2(0xCBE8FA, 0.0055);
+      this.scene.background = new THREE.Color(0x9FB8BF);
+      this.scene.fog = new THREE.FogExp2(0xB9C6C2, 0.0055);
 
       this.camera = new THREE.PerspectiveCamera(52, width / height, 0.1, 400);
       this.camera.position.set(0, 5, -8);
@@ -476,7 +515,7 @@
 
       if (this.renderer) {
         this.renderer.setSize(width, height);
-        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         this.renderer.shadowMap.enabled = true;
         this.renderer.shadowMap.type = THREE.PCFShadowMap;
         this.container.appendChild(this.renderer.domElement);
@@ -492,11 +531,11 @@
       }
 
       // Natural Sky Hemisphere Light (bright blue sky above, soft cloud bounce from below)
-      const hemiLight = new THREE.HemisphereLight(0x60A5FA, 0xFFFFFF, 0.95);
+      const hemiLight = new THREE.HemisphereLight(0x6E9EC4, 0xF2E7D6, 0.72);
       this.scene.add(hemiLight);
 
       // Strong Natural Sunlight illuminating the glass platforms and ball with soft shadows
-      const sunLight = new THREE.DirectionalLight(0xFFFBF0, 1.6);
+      const sunLight = new THREE.DirectionalLight(0xFFF6E4, 1.25);
       sunLight.position.set(32, 50, 28);
       sunLight.castShadow = true;
       sunLight.shadow.mapSize.width = 1024;
@@ -513,7 +552,7 @@
       this.sunLight = sunLight;
 
       // Gentle ambient fill
-      const ambientLight = new THREE.AmbientLight(0xBAE6FD, 0.40);
+      const ambientLight = new THREE.AmbientLight(0xBFD0D8, 0.22);
       this.scene.add(ambientLight);
 
       // 3D Procedural Sky Dome and Floating Clouds Environment
@@ -535,14 +574,14 @@
 
       // Radiant high-altitude sky: royal/sapphire zenith down to horizon mist
       const grad = skyCtx.createLinearGradient(0, 0, 0, 1024);
-      grad.addColorStop(0.00, '#0F47AF'); // Deep vibrant sapphire blue at zenith
-      grad.addColorStop(0.18, '#1D6FE5'); // Brilliant royal sky blue
-      grad.addColorStop(0.42, '#0284C7'); // Rich azure blue
-      grad.addColorStop(0.65, '#38BDF8'); // Bright cerulean sky
-      grad.addColorStop(0.82, '#7DD3FC'); // Crisp sky blue
-      grad.addColorStop(0.92, '#BAE6FD'); // Soft atmospheric horizon blue
-      grad.addColorStop(0.97, '#E0F2FE'); // Atmospheric white-cyan horizon haze
-      grad.addColorStop(1.00, '#F0F9FF'); // Gentle mist base
+      grad.addColorStop(0.00, '#0E3F73'); // Deep blue at zenith
+      grad.addColorStop(0.18, '#1D5E96'); // High sky
+      grad.addColorStop(0.34, '#2E7AA6'); // Mid sky
+      grad.addColorStop(0.48, '#4E93B0'); // Sky at the horizon line
+      grad.addColorStop(0.62, '#7FA9B8'); // Haze rising off the deck
+      grad.addColorStop(0.76, '#A8BEBE'); // Distant haze
+      grad.addColorStop(0.88, '#D2D2C4'); // Warm horizon
+      grad.addColorStop(1.00, '#EFEADB'); // Mist at the base
       skyCtx.fillStyle = grad;
       skyCtx.fillRect(0, 0, 1024, 1024);
 
@@ -565,7 +604,8 @@
       const skyMat = new THREE.MeshBasicMaterial({
         map: skyTexture,
         side: THREE.BackSide,
-        depthWrite: false
+        depthWrite: false,
+        fog: false                 // the dome paints its own gradient; scene fog must not grey it out
       });
       this.skyDome = new THREE.Mesh(skyGeo, skyMat);
       this.scene.add(this.skyDome);
@@ -1355,16 +1395,16 @@
       // shader fails or washes out on many mobile GPUs running at mediump precision, which
       // left the deck looking like colourless glass on phones while laptops showed red.
       const glassMat = new THREE.MeshStandardMaterial({
-        color: 0xFF0000,             // Pure Red ("#FF0000", RGB 255, 0, 0)
-        emissive: 0xFF0000,          // Keeps the glass reading as true red through sky reflections
-        emissiveIntensity: 0.9,
+        color: 0xC8160C,             // Deep red glass, unmistakably red
+        emissive: 0x8E0A05,          // Enough glow to hold the red against the sky
+        emissiveIntensity: 0.32,     // Low enough that shading and seams survive
         map: glassTexture,           // Shows crystal depth and panel seams
         emissiveMap: glassTexture,   // Keeps seams/bevels visible in the emissive red too
         transparent: true,
-        opacity: 0.88,
-        roughness: 0.08,             // Glossy crystal surface
-        metalness: 0.0,
-        envMapIntensity: 0.3,        // Sky reflections subdued so red stays dominant at grazing angles
+        opacity: 0.92,
+        roughness: 0.06,             // Glossy crystal surface
+        metalness: 0.1,
+        envMapIntensity: 0.6,        // Sky reflections subdued so red stays dominant at grazing angles
         side: THREE.DoubleSide,      // Visible from any camera angle on every device
         depthWrite: true,
         depthTest: true
@@ -1372,20 +1412,20 @@
 
       // Brighter luminous red edge runners framing the platform shape
       const railMat = new THREE.MeshStandardMaterial({
-        color: 0xFF0000,             // Pure red edge highlight
-        emissive: 0xFF0000,          // Radiant red border illumination
-        emissiveIntensity: 1.25,
+        color: 0xE03A1E,             // Warm vermilion edge highlight
+        emissive: 0xC22B14,
+        emissiveIntensity: 0.5,
         roughness: 0.06,
-        metalness: 0.85,
+        metalness: 0.7,
         depthWrite: true,
         depthTest: true
       });
 
       // Starting platform foundation base underneath launch zone
       const startMat = new THREE.MeshStandardMaterial({
-        color: 0x2A0E13,
-        roughness: 0.35,
-        metalness: 0.75,
+        color: 0x3A2220,
+        roughness: 0.42,
+        metalness: 0.45,
         depthWrite: true,
         depthTest: true
       });
@@ -1654,10 +1694,10 @@
         const cpSample = this.getTrackSample(cpS);
         const archGeo = new THREE.TorusGeometry(cpSample.width * 0.55, 0.16, 16, 32, Math.PI);
         const archMat = new THREE.MeshStandardMaterial({
-          color: 0xF59E0B,
-          emissive: 0xD97706,
-          emissiveIntensity: 0.6,
-          roughness: 0.2
+          color: 0xE8D9BE,
+          emissive: 0xC9B393,
+          emissiveIntensity: 0.45,
+          roughness: 0.3
         });
         const archMesh = new THREE.Mesh(archGeo, archMat);
         archMesh.position.copy(cpSample.pos);
@@ -1676,10 +1716,10 @@
       const finishSample = this.getTrackSample(totalLen);
       const finishGeo = new THREE.TorusGeometry(finishSample.width * 0.6, 0.25, 16, 32, Math.PI);
       const finishMat = new THREE.MeshStandardMaterial({
-        color: 0x10B981,
-        emissive: 0x059669,
-        emissiveIntensity: 0.8,
-        roughness: 0.15
+        color: 0xF4EDE3,
+        emissive: 0xF4EDE3,
+        emissiveIntensity: 0.55,
+        roughness: 0.25
       });
       const finishMesh = new THREE.Mesh(finishGeo, finishMat);
       finishMesh.position.copy(finishSample.pos);
@@ -1693,9 +1733,13 @@
 
     // --- LEVEL MANAGEMENT & RESETS ---
     startLevel(index, fromCheckpoint = false) {
+      this.recordBestForCurrentLevel();
+
       this.currentLevelIndex = index;
       this.course = COURSES[index];
       this.precomputeTrack();
+      this.updateCourseMeta();
+      this.buildProgressTicks();
 
       // CRITICAL RESET SAFETY: Clear all movement controls and reset speeds to 0
       this.controls.clear();
@@ -1742,6 +1786,65 @@
       this.updateCameraImmediate();
       this.updateHUD();
       this.closeAllModals();
+
+      const cpBadge = document.getElementById('checkpoint-txt');
+      if (cpBadge) {
+        cpBadge.innerText = this.lastCheckpointS > 0
+          ? `Checkpoint at ${Math.round(this.lastCheckpointS)} m`
+          : 'Start platform';
+      }
+    }
+
+    recordBestForCurrentLevel() {
+      if (!this.course || !this.state) return;
+      const pct = Math.min(100, Math.round((this.state.s / this.course.totalLength) * 100));
+      if (pct > progressStore.entry(this.course.id).bestPct) {
+        progressStore.save(this.course.id, { bestPct: pct });
+      }
+    }
+
+    updateCourseMeta() {
+      const course = this.course;
+      if (!course) return;
+
+      const indexEl = document.getElementById('txt-level-index');
+      const nameEl = document.getElementById('txt-level');
+      const lengthEl = document.getElementById('txt-level-length');
+      const checkpointsEl = document.getElementById('txt-level-cps');
+      const bestEl = document.getElementById('txt-best');
+
+      if (indexEl) indexEl.innerText = String(course.id).padStart(2, '0');
+      if (nameEl) nameEl.innerText = course.name;
+      if (lengthEl) lengthEl.innerText = `${course.totalLength} m`;
+      if (checkpointsEl) {
+        checkpointsEl.innerText = `${course.checkpoints.length} checkpoint${course.checkpoints.length === 1 ? '' : 's'}`;
+      }
+      if (bestEl) {
+        const entry = progressStore.entry(course.id);
+        bestEl.innerText = entry.bestScore > 0 ? `Best ${entry.bestScore}` : 'No run yet';
+      }
+    }
+
+    buildProgressTicks() {
+      const holder = document.getElementById('progress-ticks');
+      if (!holder || !this.course) return;
+      holder.innerHTML = '';
+      this.course.checkpoints.forEach((cpS) => {
+        const tick = document.createElement('span');
+        tick.className = 'gauge__tick';
+        tick.style.left = `${Math.min(100, (cpS / this.course.totalLength) * 100)}%`;
+        holder.appendChild(tick);
+      });
+    }
+
+    markReachedTicks(progressPct) {
+      const holder = document.getElementById('progress-ticks');
+      if (!holder || !this.course) return;
+      for (let i = 0; i < holder.children.length; i++) {
+        const cpS = this.course.checkpoints[i];
+        if (cpS === undefined) continue;
+        holder.children[i].classList.toggle('gauge__tick--reached', progressPct >= (cpS / this.course.totalLength) * 100);
+      }
     }
 
     restartLevel() {
@@ -2035,16 +2138,41 @@
       if (failReason) {
         failReason.innerText = "The ball fell off the edge of the glass bridge!";
       }
-      document.getElementById('res-progress').innerText = `${Math.min(100, Math.round((this.state.s / this.course.totalLength) * 100))}%`;
+      const pct = Math.min(100, Math.round((this.state.s / this.course.totalLength) * 100));
+      document.getElementById('res-progress').innerText = `${pct}%`;
       document.getElementById('res-score').innerText = `${this.state.score}`;
+
+      if (pct > progressStore.entry(this.course.id).bestPct) {
+        progressStore.save(this.course.id, { bestPct: pct });
+      }
+
       this.openModal('modal-gameover');
     }
 
     triggerVictory() {
       this.state.completed = true;
       this.sound.playVictory();
-      document.getElementById('vic-score').innerText = `${this.state.score + 1000}`;
+
+      // The completion bonus is part of the run's score, not a separate number.
+      const finalScore = this.state.score + 1000;
+      const entry = progressStore.entry(this.course.id);
+      progressStore.save(this.course.id, {
+        bestPct: 100,
+        bestScore: Math.max(finalScore, entry.bestScore),
+        cleared: true
+      });
+
+      document.getElementById('txt-score').innerText = `${finalScore}`;
+      document.getElementById('vic-score').innerText = `${finalScore}`;
       document.getElementById('vic-checkpoints').innerText = `${this.state.activeCheckpoints.size}/${this.course.checkpoints.length}`;
+
+      const nextCourse = COURSES[(this.currentLevelIndex + 1) % COURSES.length];
+      const nextBtn = document.getElementById('btn-next-level');
+      if (nextBtn) nextBtn.innerText = `Next: ${nextCourse.name}`;
+
+      const bestEl = document.getElementById('txt-best');
+      if (bestEl) bestEl.innerText = `Best ${Math.max(finalScore, entry.bestScore)}`;
+
       this.openModal('modal-victory');
     }
 
@@ -2053,14 +2181,20 @@
       document.getElementById('bar-progress').style.width = `${progress}%`;
       document.getElementById('txt-progress-pct').innerText = `${progress}%`;
       document.getElementById('txt-score').innerText = `${this.state.score}`;
-      document.getElementById('txt-level').innerText = `Level ${this.course.id}`;
+      this.markReachedTicks(progress);
     }
 
     showBanner(msg) {
       const banner = document.getElementById('banner-container');
+      if (!banner) return;
+
+      // A newer banner must not be wiped by an older banner's timer.
+      this.bannerToken = (this.bannerToken || 0) + 1;
+      const token = this.bannerToken;
+
       banner.innerHTML = `<div class="banner-msg">${msg}</div>`;
       setTimeout(() => {
-        banner.innerHTML = '';
+        if (this.bannerToken === token) banner.innerHTML = '';
       }, 2400);
     }
 
@@ -2194,6 +2328,12 @@
 
       // 4. KEYBOARD LISTENERS (Arrow Keys & WASD)
       window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          const openModal = document.querySelector('.modal-overlay.active');
+          if (openModal && openModal.id !== 'modal-start') this.closeAllModals();
+          return;
+        }
+
         this.sound.init();
         if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
           this.controls.add('up');
@@ -2242,6 +2382,14 @@
         handleResize();
         setTimeout(handleResize, 100);
         setTimeout(handleResize, 300);
+      });
+
+      // Leaving the tab mid-run pauses the course instead of letting it drift.
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) return;
+        if (this.state.completed) return;
+        if (document.querySelector('.modal-overlay.active')) return;
+        this.openModal('modal-pause');
       });
 
       // Main Animation Loop
@@ -2302,6 +2450,18 @@
         this.respawnAtCheckpoint();
       });
 
+      // Start card
+      document.getElementById('btn-start')?.addEventListener('click', () => {
+        this.sound.init();
+        this.closeAllModals();
+      });
+
+      document.getElementById('btn-start-levels')?.addEventListener('click', () => {
+        this.sound.init();
+        this.populateLevelGrid();
+        this.openModal('modal-levels');
+      });
+
       // Level select
       document.getElementById('level-display').addEventListener('click', () => {
         this.populateLevelGrid();
@@ -2348,20 +2508,36 @@
     }
 
     populateLevelGrid() {
-      const grid = document.getElementById('level-list');
-      grid.innerHTML = '';
+      const list = document.getElementById('level-list');
+      if (!list) return;
+      list.innerHTML = '';
+
+      const saved = progressStore.all();
+
       COURSES.forEach((course, idx) => {
-        const tile = document.createElement('div');
-        tile.className = `level-tile ${idx === this.currentLevelIndex ? 'active' : ''}`;
-        tile.innerHTML = `
-          <div class="level-number">${course.id}</div>
-          <div style="font-size: 10px; color: #94A3B8; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60px;">${course.name}</div>
-          <div class="level-stars">★★★</div>
+        const raw = saved[course.id] || {};
+        const bestPct = Math.max(0, Math.min(100, raw.bestPct || 0));
+        const cleared = !!raw.cleared;
+        const isCurrent = idx === this.currentLevelIndex;
+
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = `course-item${isCurrent ? ' course-item--current' : ''}`;
+        item.innerHTML = `
+          <span class="course-item__no">${String(course.id).padStart(2, '0')}</span>
+          <span class="course-item__body">
+            <span class="course-item__name">${course.name}</span>
+            <span class="course-item__bar"><span style="width:${bestPct}%"></span></span>
+          </span>
+          <span class="course-item__meta">
+            <span>${course.totalLength} m</span>
+            <span class="${cleared ? 'course-item__state' : ''}">${cleared ? 'cleared' : bestPct > 0 ? bestPct + '% reached' : 'not played'}</span>
+          </span>
         `;
-        tile.addEventListener('click', () => {
+        item.addEventListener('click', () => {
           this.startLevel(idx, false);
         });
-        grid.appendChild(tile);
+        list.appendChild(item);
       });
     }
   }
