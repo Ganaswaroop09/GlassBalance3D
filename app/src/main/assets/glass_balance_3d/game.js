@@ -393,6 +393,31 @@
   };
 
   // --- GAME WORLD CLASS ---
+  // --- SHADER PRECISION ---
+  // A course is 720 m long, so the deck's vertices carry world coordinates in the
+  // hundreds. mediump is 16-bit on most mobile GPUs: at 200 m a 16-bit coordinate
+  // resolves to only about 12 cm, which is 4% of the deck's width. That is what
+  // tore the deck's edges into teeth and collapsed its lighting far down a course.
+  // Ask for highp (32-bit) whenever the device reports it, and fall back only when
+  // it genuinely does not have it.
+  function pickShaderPrecision() {
+    try {
+      const probe = document.createElement('canvas');
+      const gl = probe.getContext('webgl') || probe.getContext('experimental-webgl');
+      if (!gl) return 'highp';
+      const is32 = (shaderType) => {
+        const fmt = gl.getShaderPrecisionFormat(shaderType, gl.HIGH_FLOAT);
+        return !!fmt && fmt.precision >= 23;
+      };
+      const ok = is32(gl.VERTEX_SHADER) && is32(gl.FRAGMENT_SHADER);
+      const lose = gl.getExtension('WEBGL_lose_context');
+      if (lose) lose.loseContext();
+      return ok ? 'highp' : 'mediump';
+    } catch (err) {
+      return 'highp';
+    }
+  }
+
   class GameWorld {
     constructor() {
       this.sound = new SoundManager();
@@ -486,13 +511,15 @@
       this.camera = new THREE.PerspectiveCamera(52, width / height, 0.1, 400);
       this.camera.position.set(0, 5, -8);
 
+      const shaderPrecision = pickShaderPrecision();
+
       let renderer = null;
       try {
         renderer = new THREE.WebGLRenderer({
           antialias: true,
           alpha: false,
           powerPreference: 'default',
-          precision: 'mediump',
+          precision: shaderPrecision,
           stencil: false,
           failIfMajorPerformanceCaveat: false
         });
@@ -503,7 +530,7 @@
             antialias: false,
             alpha: false,
             powerPreference: 'default',
-            precision: 'mediump',
+            precision: shaderPrecision,
             stencil: false,
             failIfMajorPerformanceCaveat: false
           });
@@ -1400,11 +1427,11 @@
         emissiveIntensity: 0.3,      // Low enough that shading and seams survive
         map: glassTexture,           // Shows crystal depth and panel seams
         emissiveMap: glassTexture,   // Keeps seams/bevels visible in the emissive red too
-        transparent: true,
-        opacity: 0.92,
-        roughness: 0.06,             // Glossy crystal surface
+        transparent: false,          // opaque: a see-through deck blends with the sky and reads pink
+        opacity: 1.0,
+        roughness: 0.14,             // still polished, but the grazing sheen no longer bleaches the red
         metalness: 0.1,
-        envMapIntensity: 0.6,        // Sky reflections subdued so red stays dominant at grazing angles
+        envMapIntensity: 0.35,       // sky reflections subdued so red stays dominant at grazing angles
         side: THREE.DoubleSide,      // Visible from any camera angle on every device
         depthWrite: true,
         depthTest: true
@@ -1417,6 +1444,21 @@
         emissiveIntensity: 0.5,
         roughness: 0.06,
         metalness: 0.7,
+        depthWrite: true,
+        depthTest: true
+      });
+
+      // Underside of the slab. It used to share the red glass material, and with no
+      // light reaching it from below it drew as a black void under the bridge, which
+      // is unreadable over a bright sky. Pale glass with a little self-illumination
+      // keeps the bridge's shape legible if it is ever seen from underneath.
+      const underMat = new THREE.MeshStandardMaterial({
+        color: 0xD3BDB4,
+        emissive: 0x4A2E28,
+        emissiveIntensity: 0.32,
+        roughness: 0.35,
+        metalness: 0.05,
+        side: THREE.DoubleSide,
         depthWrite: true,
         depthTest: true
       });
@@ -1462,6 +1504,7 @@
       }
 
       const glassBuilder = new ContinuousBufferBuilder();
+      const underBuilder = new ContinuousBufferBuilder();
       const leftRailBuilder = new ContinuousBufferBuilder();
       const rightRailBuilder = new ContinuousBufferBuilder();
 
@@ -1476,7 +1519,7 @@
       const uniqueSplits = Array.from(new Set(splitPoints)).sort((a, b) => a - b);
 
       // Loft a continuous 3D slab ribbon between sStart and sEnd with lateral functions uMin(s), uMax(s)
-      const loftRibbon = (sStart, sEnd, uMinFn, uMaxFn, builder, isRail = false) => {
+      const loftRibbon = (sStart, sEnd, uMinFn, uMaxFn, builder, isRail = false, underTarget = null) => {
         const segLen = sEnd - sStart;
         if (segLen <= 0.001) return;
         const stepSize = 0.25;
@@ -1524,16 +1567,17 @@
           builder.addQuad(topTL[i], topTL[i + 1], topTR[i + 1], topTR[i]);
         }
 
-        // 2. Bottom Surface (normal down)
+        // 2. Bottom Surface (normal down), drawn with the pale underside material
+        const bottomTarget = underTarget || builder;
         const botBL = [];
         const botBR = [];
         for (let i = 0; i <= steps; i++) {
           const sl = slices[i];
-          botBL.push(builder.addVertex(sl.BL.x, sl.BL.y, sl.BL.z, 0, -1, 0, 0, sl.s * 0.25));
-          botBR.push(builder.addVertex(sl.BR.x, sl.BR.y, sl.BR.z, 0, -1, 0, 1, sl.s * 0.25));
+          botBL.push(bottomTarget.addVertex(sl.BL.x, sl.BL.y, sl.BL.z, 0, -1, 0, 0, sl.s * 0.25));
+          botBR.push(bottomTarget.addVertex(sl.BR.x, sl.BR.y, sl.BR.z, 0, -1, 0, 1, sl.s * 0.25));
         }
         for (let i = 0; i < steps; i++) {
-          builder.addQuad(botBL[i], botBR[i], botBR[i + 1], botBL[i + 1]);
+          bottomTarget.addQuad(botBL[i], botBR[i], botBR[i + 1], botBL[i + 1]);
         }
 
         // 3. Left Wall (normal pointing left: -binormal)
@@ -1598,7 +1642,9 @@
             sA, sB,
             (s, smp) => -smp.width * 0.5,
             (s, smp) => smp.width * 0.5,
-            glassBuilder
+            glassBuilder,
+            false,
+            underBuilder
           );
         } else {
           // Intentional gap section: exactly 62.5% opening with smooth continuous flanking runner(s)
@@ -1614,7 +1660,9 @@
               sA, sB,
               (s, smp) => -smp.width * 0.5,
               () => activeGap.laneStart,
-              glassBuilder
+              glassBuilder,
+              false,
+              underBuilder
             );
           }
           if (hasRightRunner) {
@@ -1622,7 +1670,9 @@
               sA, sB,
               () => activeGap.laneEnd,
               (s, smp) => smp.width * 0.5,
-              glassBuilder
+              glassBuilder,
+              false,
+              underBuilder
             );
           }
 
@@ -1659,6 +1709,12 @@
       continuousGlassMesh.castShadow = true;
       continuousGlassMesh.receiveShadow = true;
       this.bridgeGroup.add(continuousGlassMesh);
+
+      // The slab's underside, in pale glass
+      const undersideGeo = underBuilder.toGeometry();
+      const undersideMesh = new THREE.Mesh(undersideGeo, underMat);
+      undersideMesh.receiveShadow = true;
+      this.bridgeGroup.add(undersideMesh);
 
       // Create the continuous left and right glowing rails
       const leftRailMesh = new THREE.Mesh(leftRailBuilder.toGeometry(), railMat);
@@ -1821,7 +1877,7 @@
       }
       if (bestEl) {
         const entry = progressStore.entry(course.id);
-        bestEl.innerText = entry.bestScore > 0 ? `Best ${entry.bestScore}` : 'No run yet';
+        bestEl.innerText = entry.bestScore > 0 ? `Best ${entry.bestScore}` : 'No best yet';
       }
     }
 
@@ -2181,6 +2237,16 @@
       document.getElementById('bar-progress').style.width = `${progress}%`;
       document.getElementById('txt-progress-pct').innerText = `${progress}%`;
       document.getElementById('txt-score').innerText = `${this.state.score}`;
+
+      // The line under the score is the best for this course, this run included, so it
+      // can never sit under a live score and claim no run has happened.
+      const bestEl = document.getElementById('txt-best');
+      if (bestEl) {
+        const saved = progressStore.entry(this.course.id).bestScore;
+        const best = Math.max(saved, this.state.score);
+        bestEl.innerText = best > 0 ? `Best ${best}` : 'No best yet';
+      }
+
       this.markReachedTicks(progress);
     }
 

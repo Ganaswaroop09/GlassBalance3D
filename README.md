@@ -58,6 +58,12 @@ The HUD is an instrument panel rather than a set of floating glass cards: ink pl
 
 Course data, physics, camera and collision all live in `game.js`. The eight courses are the `COURSES` array; each one is a length, a width, a speed, a list of checkpoints, a list of gaps and a `curveAt(s)` function that returns curvature along the bridge.
 
+## Rendering notes
+
+**Shaders run in `highp`.** A course is 720 m long, so the deck's vertices carry world coordinates in the hundreds. `mediump` is 16-bit on most phone GPUs, and at 200 m a 16-bit coordinate only resolves to about 12 cm, which is 4% of the deck's width: the deck's edges tore into teeth and its lighting collapsed far down a course. `pickShaderPrecision()` asks the device for `highp` and falls back to `mediump` only when the device reports nothing better. Do not hard-code `precision: 'mediump'` in the renderer.
+
+**The deck is opaque.** It was 0.92 alpha, which let the bright sky through and turned the red to pink. For the same reason the slab's underside has its own pale glass material: a red, unlit underside drew as a black void under the bridge.
+
 ## Credits
 
 three.js r132 (MIT) is bundled in `three.min.js`. Instrument Serif, IBM Plex Sans and IBM Plex Mono are SIL Open Font License 1.1.
