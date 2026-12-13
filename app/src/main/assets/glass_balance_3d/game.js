@@ -671,8 +671,8 @@
       this.cloudDeckMaterial = new THREE.SpriteMaterial({
         map: this.cloudTexture,
         color: 0xF8FAFC,
-        transparent: true,
-        opacity: 0.92,
+        transparent: false,          // opaque: a see-through deck let the bright sky wash the red to pink
+        opacity: 1.0,
         depthWrite: false,
         depthTest: true
       });
@@ -1395,9 +1395,9 @@
       // shader fails or washes out on many mobile GPUs running at mediump precision, which
       // left the deck looking like colourless glass on phones while laptops showed red.
       const glassMat = new THREE.MeshStandardMaterial({
-        color: 0xC8160C,             // Deep red glass, unmistakably red
+        color: 0xBE1409,             // Deep red glass, unmistakably red
         emissive: 0x8E0A05,          // Enough glow to hold the red against the sky
-        emissiveIntensity: 0.32,     // Low enough that shading and seams survive
+        emissiveIntensity: 0.3,      // Low enough that shading and seams survive
         map: glassTexture,           // Shows crystal depth and panel seams
         emissiveMap: glassTexture,   // Keeps seams/bevels visible in the emissive red too
         transparent: true,
